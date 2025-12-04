@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { ChatClient } from "@azure/communication-chat";
 import { AzureCommunicationTokenCredential } from "@azure/communication-common";
 import {
@@ -15,19 +15,19 @@ import {
   Spinner,
   Alert,
   InputGroup,
+  Badge,
 } from "reactstrap";
 
 // Función simple para decodificar JWT sin dependencias externas
 const parseJwt = (token) => {
   try {
-    if (!token || !token.includes('.')) return null;
+    if (!token || !token.includes(".")) return null;
     const base64Url = token.split(".")[1];
     if (!base64Url) return null;
 
     let base64 = base64Url.replace(/-/g, "+").replace(/_/g, "/");
-    // Añadir padding si es necesario
     while (base64.length % 4) {
-      base64 += '=';
+      base64 += "=";
     }
 
     const jsonPayload = decodeURIComponent(
@@ -46,188 +46,184 @@ const parseJwt = (token) => {
   }
 };
 
+// --- CONFIGURACIÓN DE USUARIOS PREDEFINIDOS ---
+// IMPORTANTE: Reemplaza estos IDs con los IDs reales de tus usuarios (8:acs:...)
+const PREDEFINED_USERS = [
+  { 
+    name: "Diego (Anfitrión)", 
+    id: "8:acs:f2321247-a298-4d4a-8f19-7c99e6ee5d16_0000002b-8a75-05a4-f32e-2c482200a770",
+    token: "eyJhbGciOiJSUzI1NiIsImtpZCI6IjAxOUQzMTYyMzQ0RTQ4REEwNUU1OUQxMzYwNkYwQkFDRjU4QTQwRUMiLCJ4NXQiOiJBWjB4WWpST1NOb0Y1WjBUWUc4THJQV0tRT3ciLCJ0eXAiOiJKV1QifQ.eyJza3lwZWlkIjoiYWNzOmYyMzIxMjQ3LWEyOTgtNGQ0YS04ZjE5LTdjOTllNmVlNWQxNl8wMDAwMDAyYi04YTc1LTA1YTQtZjMyZS0yYzQ4MjIwMGE3NzAiLCJzY3AiOjE3OTIsImNzaSI6IjE3NjQ4NzIxMTgiLCJleHAiOjE3NjQ5NTg1MTgsInJnbiI6ImFtZXIiLCJhY3NTY29wZSI6ImNoYXQiLCJyZXNvdXJjZUlkIjoiZjIzMjEyNDctYTI5OC00ZDRhLThmMTktN2M5OWU2ZWU1ZDE2IiwicmVzb3VyY2VMb2NhdGlvbiI6InVuaXRlZHN0YXRlcyIsImlhdCI6MTc2NDg3MjExOH0.UdicReZq-0q_xHgpkKatYusOrlEbnpm1Gdc1_P6aKr9FGdkoRgs7_nFfWGR1hGxGcJivBvAVJy2IXmjofjGab4EYAMkmIk4wZ4B9ZNvyIFE33m4sgcoeSYqurjA0siFOnWj2No5kVCiee4hRswQbP_0xzx2iA8aTF0PIZQK7Ubp1fr49Wcly1yP7O2Y87QHSryT0sjbdWsVBwsN3FRhAm3ddTOM0Frzob5YVHcbeCr9deg_YK39HXKg1mYrBaRGj2suDhdpWVFgt0pp0Y28EeppedcUMcJcGpj9kGIa2LYnNr8ehKQTvseDTrBYKJeno3nQUGDdDGaVrnHT-X5yOkg"
+  },
+  { 
+    name: "Invitado 1", 
+    id: "8:acs:f2321247-a298-4d4a-8f19-7c99e6ee5d16_0000002b-8a75-95e5-f32e-2c482200a779",
+    token: "eyJhbGciOiJSUzI1NiIsImtpZCI6IjAxOUQzMTYyMzQ0RTQ4REEwNUU1OUQxMzYwNkYwQkFDRjU4QTQwRUMiLCJ4NXQiOiJBWjB4WWpST1NOb0Y1WjBUWUc4THJQV0tRT3ciLCJ0eXAiOiJKV1QifQ.eyJza3lwZWlkIjoiYWNzOmYyMzIxMjQ3LWEyOTgtNGQ0YS04ZjE5LTdjOTllNmVlNWQxNl8wMDAwMDAyYi04YTc1LTk1ZTUtZjMyZS0yYzQ4MjIwMGE3NzkiLCJzY3AiOjE3OTIsImNzaSI6IjE3NjQ4NzIxNTUiLCJleHAiOjE3NjQ5NTg1NTUsInJnbiI6ImFtZXIiLCJhY3NTY29wZSI6ImNoYXQiLCJyZXNvdXJjZUlkIjoiZjIzMjEyNDctYTI5OC00ZDRhLThmMTktN2M5OWU2ZWU1ZDE2IiwicmVzb3VyY2VMb2NhdGlvbiI6InVuaXRlZHN0YXRlcyIsImlhdCI6MTc2NDg3MjE1NX0.msCRux9ctxzSQFdYgbTDJs4braGnX5cuN8fUxJ_Mg8ZnqKw0Z-Ycoe65ELipuFTldFPjic-CXGGsQozunOzJj9iBA3q8pO2gFOF98M_TbMEbFLm6d_eKevXgESG9YmyqI9q4NNwb4-Vn4g98xKlvlzeE9YZ6-qhJ2R_o3xNZxaHOIRNNLES0JpGT12juY0cC-7DDHxKFcn7lgYmQabzs_5N-V6a4GP8Gsit8xYIMYZTOC_JqaYARsgOfs8tC42CzS87WREr3acc47MOKKwevgXz7k9Zgpln4kmqQmB8RokHqLnYc2ufAifM_QUS_-nPMzcAVWSnIu_Z1HlzRadHN4w"
+  }
+];
+
 const Chat = () => {
-  // Configuración inicial
-  const ENDPOINT_URL = "https://poc-azure-chat.unitedstates.communication.azure.com";
+  const ENDPOINT_URL =
+    "https://poc-azure-chat.unitedstates.communication.azure.com";
+
+  // --- Login / Config State ---
   const [token, setToken] = useState("");
   const [displayName, setDisplayName] = useState("Usuario");
-  const [threadId, setThreadId] = useState("");
-  const [partnerId, setPartnerId] = useState("");
-
-  // Estado de la aplicación
-  const [chatClient, setChatClient] = useState(null);
-  const [chatThreadClient, setChatThreadClient] = useState(null);
-  const [messages, setMessages] = useState([]);
-  const [newMessage, setNewMessage] = useState("");
+  const [myUserId, setMyUserId] = useState("");
   const [isConnected, setIsConnected] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState("");
 
-  // Estado para gestión de participantes
-  const [myUserId, setMyUserId] = useState("");
-  const [newParticipantId, setNewParticipantId] = useState("");
-  const [addParticipantStatus, setAddParticipantStatus] = useState("");
+  // --- Chat Data State ---
+  const [chatClient, setChatClient] = useState(null);
+  const [chatThreadClient, setChatThreadClient] = useState(null);
+  const [activeThreadId, setActiveThreadId] = useState(null);
+  const [messages, setMessages] = useState([]);
+  
+  // "Contactos" (Simulados como Threads existentes o nuevos usuarios)
+  // Estructura: { id: string, name: string, threadId: string | null }
+  const [contacts, setContacts] = useState([]);
+  
+  // Inputs
+  const [newMessage, setNewMessage] = useState("");
+  const [newContactId, setNewContactId] = useState("");
+  const [newContactName, setNewContactName] = useState("");
 
-  // Decodificar token cuando cambia para mostrar el ID
+  // Refs para closures en event listeners
+  const activeThreadIdRef = useRef(null);
+  const messagesRef = useRef([]);
+
+  useEffect(() => {
+    activeThreadIdRef.current = activeThreadId;
+  }, [activeThreadId]);
+
+  useEffect(() => {
+    messagesRef.current = messages;
+  }, [messages]);
+
+  // Decodificar Token
   useEffect(() => {
     if (token) {
       const decoded = parseJwt(token);
-      console.log("Token decodificado:", decoded);
-      // El ID de usuario de ACS suele estar en 'skid'
       if (decoded) {
-        // Intentar obtener el ID de varias propiedades comunes
-        let userId = decoded.skid || decoded.skypeid || decoded.sub || decoded.oid;
-        
-        // Corrección: Algunos tokens devuelven el ID como 'acs:...' pero el SDK requiere '8:acs:...'
-        if (userId && typeof userId === 'string') {
-            if (userId.startsWith('acs:') && !userId.startsWith('8:')) {
-                userId = `8:${userId}`;
-            }
+        let userId =
+          decoded.skid || decoded.skypeid || decoded.sub || decoded.oid;
+        if (userId && typeof userId === "string") {
+          if (userId.startsWith("acs:") && !userId.startsWith("8:")) {
+            userId = `8:${userId}`;
+          }
         }
-
-        if (userId) {
-            setMyUserId(userId);
-        } else {
-            console.warn("No se encontró ID en el token (skid/skypeid/sub/oid faltantes)");
-        }
-      } else {
-        setMyUserId("");
+        setMyUserId(userId || "");
       }
-    } else {
-      setMyUserId("");
     }
   }, [token]);
 
-  // Inicializar el cliente de chat
-  const initChat = async () => {
-    if (!token || !displayName) {
+  // --- Inicialización ---
+  const getSenderName = (senderId, defaultName) => {
+      if (!senderId) return defaultName || "Desconocido";
+      const normId = senderId.replace(/^8:/, '').trim().toLowerCase();
+      
+      const found = PREDEFINED_USERS.find(u => 
+          u.id.replace(/^8:/, '').trim().toLowerCase() === normId
+      );
+      return found ? found.name : (defaultName || "Desconocido");
+  };
+
+  const initChat = async (overrideToken, overrideName) => {
+    const tokenToUse = overrideToken || token;
+    const nameToUse = overrideName || displayName;
+
+    if (!tokenToUse || !nameToUse) {
       setError("Por favor completa el Token y Nombre.");
       return;
     }
     setIsLoading(true);
     setError("");
 
+    // Derivar ID localmente para asegurar que tenemos el correcto inmediatamente
+    let currentUserId = "";
     try {
-      const credential = new AzureCommunicationTokenCredential(token);
+        const decoded = parseJwt(tokenToUse);
+        if (decoded) {
+            let uid = decoded.skid || decoded.skypeid || decoded.sub || decoded.oid;
+            if (uid && typeof uid === "string") {
+                if (uid.startsWith("acs:") && !uid.startsWith("8:")) {
+                    uid = `8:${uid}`;
+                }
+                currentUserId = uid;
+            }
+        }
+    } catch (e) {
+        console.error("Error parsing token in initChat", e);
+    }
+    setMyUserId(currentUserId);
+
+    try {
+      const credential = new AzureCommunicationTokenCredential(tokenToUse);
       const client = new ChatClient(ENDPOINT_URL, credential);
 
-      // Iniciar notificaciones en tiempo real
       await client.startRealtimeNotifications();
-      
-      // Suscribirse a eventos de mensajes recibidos
+
+      // Listener de mensajes
       client.on("chatMessageReceived", (e) => {
-        console.log("Mensaje recibido:", e);
-        // Verificar si el mensaje pertenece al hilo actual
-        if (e.threadId === threadId || e.threadId === currentThreadId) {
-            const incomingMessage = {
-                id: e.id,
-                content: e.message,
-                senderDisplayName: e.senderDisplayName,
-                createdOn: new Date(e.createdOn),
-                type: e.type
-            };
-            setMessages(prev => {
-                // Evitar duplicados
-                if (prev.some(m => m.id === incomingMessage.id)) return prev;
-                return [...prev, incomingMessage];
-            });
+        console.log("Evento chatMessageReceived:", e);
+        const currentThreadId = activeThreadIdRef.current;
+        console.log(`Comparando Thread IDs: Evento[${e.threadId}] vs Activo[${currentThreadId}]`);
+
+        // Solo agregar si pertenece al thread activo
+        if (e.threadId === currentThreadId) {
+          console.log("MATCH! Procesando mensaje para la vista actual...");
+          
+          const senderId = e.sender.communicationUserId;
+          const resolvedName = getSenderName(senderId, e.senderDisplayName);
+
+          const incomingMessage = {
+            id: e.id,
+            content: e.message,
+            senderDisplayName: resolvedName,
+            createdOn: new Date(e.createdOn),
+            type: e.type,
+          };
+          
+          setMessages((prev) => {
+            // Evitar duplicados
+            if (prev.some((m) => m.id === incomingMessage.id)) {
+                console.log("Mensaje duplicado ignorado:", incomingMessage.id);
+                return prev;
+            }
+            console.log("Agregando nuevo mensaje al estado:", incomingMessage);
+            return [...prev, incomingMessage];
+          });
+        } else {
+            console.log("Mensaje ignorado (pertenece a otro thread).");
         }
       });
 
       setChatClient(client);
-
-      let threadClient;
-      // Usar una variable local para asegurar que tenemos el ID correcto en el closure del evento
-      let activeThreadId = threadId;
-
-      if (activeThreadId) {
-        threadClient = client.getChatThreadClient(activeThreadId);
-      } else {
-        let threadCreatedOrFound = false;
-
-        // 1. Si hay partnerId, crear thread con ese participante
-        if (partnerId) {
-            try {
-                const pId = partnerId.startsWith('acs:') ? `8:${partnerId}` : partnerId;
-                const createChatThreadRequest = { topic: "PoC Chat Azure" };
-                const createChatThreadOptions = { 
-                    participants: [{
-                        id: { communicationUserId: pId },
-                        displayName: "Compañero"
-                    }] 
-                };
-                const createChatThreadResult = await client.createChatThread(
-                    createChatThreadRequest,
-                    createChatThreadOptions
-                );
-                activeThreadId = createChatThreadResult.chatThread.id;
-                threadCreatedOrFound = true;
-            } catch (e) {
-                console.error("Error creando thread con partner:", e);
-            }
-        }
-
-        // 2. Si no se creó, buscar threads existentes (Auto-join para User 2)
-        if (!threadCreatedOrFound) {
-            try {
-                const threadsIterator = client.listChatThreads();
-                for await (const thread of threadsIterator) {
-                    if (!thread.deletedOn) {
-                        activeThreadId = thread.id;
-                        threadCreatedOrFound = true;
-                        break; 
-                    }
-                }
-            } catch (e) {
-                console.warn("Error listando threads:", e);
-            }
-        }
-
-        // 3. Fallback: Crear thread vacío
-        if (!activeThreadId) {
-            try {
-                const createChatThreadRequest = { topic: "PoC Chat Azure" };
-                const createChatThreadOptions = { participants: [] };
-                const createChatThreadResult = await client.createChatThread(
-                    createChatThreadRequest,
-                    createChatThreadOptions
-                );
-                activeThreadId = createChatThreadResult.chatThread.id;
-            } catch (createError) {
-                console.error("Error creando thread:", createError);
-                throw new Error(
-                    "No se pudo crear el chat. Asegúrate de tener permisos o usa un Thread ID existente."
-                );
-            }
-        }
-
-        setThreadId(activeThreadId);
-        threadClient = client.getChatThreadClient(activeThreadId);
-        
-        // Actualizar currentThreadId para el listener
-        currentThreadId = activeThreadId;
-      }
-
-      setChatThreadClient(threadClient);
-
-      // Cargar historial
-      try {
-        const messagesIterator = threadClient.listMessages();
-        const history = [];
-        for await (const message of messagesIterator) {
-          if (message.type === "text" || message.type === "html") {
-            history.push(message);
-          }
-        }
-        setMessages(history.reverse());
-      } catch (e) {
-        console.warn(
-          "No se pudo cargar el historial inmediatamente (posiblemente permisos):",
-          e
-        );
-      }
-
       setIsConnected(true);
+
+      // 1. Cargar usuarios predefinidos (excluyéndome a mí mismo)
+      console.log("Inicializando contactos. Mi ID:", currentUserId);
+      console.log("Lista total de predefinidos:", PREDEFINED_USERS);
+      
+      // Normalizar IDs para comparación (trim y lowercase por si acaso)
+      const normalizedMyId = currentUserId.trim().toLowerCase();
+      
+      const availableContacts = PREDEFINED_USERS.filter(u => {
+          const uId = u.id.trim().toLowerCase();
+          // Filtrar mi propio usuario y los placeholders si quedaran
+          return uId !== normalizedMyId && !uId.includes("reemplazar");
+      }).map(u => ({
+          ...u,
+          threadId: null,
+          isPredefined: true
+      }));
+      
+      console.log("Contactos filtrados para mostrar:", availableContacts);
+      setContacts(availableContacts);
+
+      // 2. Cargar threads existentes
+      await loadExistingThreads(client, currentUserId);
+
     } catch (err) {
       console.error(err);
       setError("Error al conectar: " + err.message);
@@ -236,52 +232,212 @@ const Chat = () => {
     }
   };
 
-  const handleSendMessage = async () => {
-    if (!chatThreadClient || !newMessage.trim()) return;
+  const loadExistingThreads = async (client, myId) => {
+    try {
+        console.log("Cargando threads existentes...");
+        const threadsIterator = client.listChatThreads();
+        const threads = [];
+        
+        for await (const thread of threadsIterator) {
+            if (!thread.deletedOn) {
+                threads.push(thread);
+            }
+        }
+        
+        console.log(`Encontrados ${threads.length} threads. Analizando participantes...`);
+
+        // Mapa para asociar ContactID -> ThreadID
+        const contactThreadMap = {}; 
+
+        for (const thread of threads) {
+            try {
+                const threadClient = client.getChatThreadClient(thread.id);
+                // Listar participantes para saber con quién es el chat
+                const participantsIterator = threadClient.listParticipants();
+                let otherParticipantId = null;
+
+                for await (const p of participantsIterator) {
+                    const pId = p.id.communicationUserId;
+                    // Normalizar para comparar
+                    const normPId = pId.replace(/^8:/, '').trim().toLowerCase();
+                    const normMyId = myId.replace(/^8:/, '').trim().toLowerCase();
+
+                    if (normPId !== normMyId) {
+                        otherParticipantId = normPId;
+                        break; // Asumimos 1-on-1 para este PoC
+                    }
+                }
+
+                if (otherParticipantId) {
+                    // Buscar si este participante es uno de nuestros contactos predefinidos
+                    const matchedContact = PREDEFINED_USERS.find(u => {
+                        const uId = u.id.replace(/^8:/, '').trim().toLowerCase();
+                        return uId === otherParticipantId;
+                    });
+
+                    if (matchedContact) {
+                        // Si encontramos un thread para este contacto, lo guardamos.
+                        // Si hay múltiples, por ahora nos quedamos con el primero encontrado.
+                        if (!contactThreadMap[matchedContact.id]) {
+                            contactThreadMap[matchedContact.id] = thread.id;
+                        }
+                    }
+                }
+            } catch (err) {
+                console.warn(`Error analizando thread ${thread.id}:`, err);
+            }
+        }
+
+        console.log("Mapa de Threads encontrados:", contactThreadMap);
+        
+        // Actualizar contactos con los ThreadIDs encontrados
+        setContacts(prev => prev.map(c => {
+            if (contactThreadMap[c.id]) {
+                return { 
+                    ...c, 
+                    threadId: contactThreadMap[c.id], 
+                    isThread: true 
+                };
+            }
+            return c;
+        }));
+
+    } catch (e) {
+        console.warn("Error cargando threads:", e);
+    }
+  };
+
+  // --- Lógica de Selección de Contacto ---
+  const handleContactSelect = async (contact) => {
+    if (!chatClient) return;
+    setIsLoading(true);
+    setMessages([]);
+    setActiveThreadId(null);
+    setChatThreadClient(null);
 
     try {
-      const sendMessageRequest = { content: newMessage };
-      await chatThreadClient.sendMessage(sendMessageRequest);
+        let threadId = contact.threadId;
+        let threadClient;
+
+        // Caso 1: Ya tiene un Thread asociado
+        if (threadId) {
+            threadClient = chatClient.getChatThreadClient(threadId);
+        } 
+        // Caso 2: Es un contacto nuevo (User ID), hay que crear el thread
+        else if (contact.id) {
+            const pId = contact.id.startsWith('acs:') ? `8:${contact.id}` : contact.id;
+            const createChatThreadRequest = { topic: `Chat con ${contact.name}` };
+            const createChatThreadOptions = { 
+                participants: [{
+                    id: { communicationUserId: pId },
+                    displayName: contact.name
+                }] 
+            };
+            
+            const result = await chatClient.createChatThread(createChatThreadRequest, createChatThreadOptions);
+            threadId = result.chatThread.id;
+            threadClient = chatClient.getChatThreadClient(threadId);
+
+            // Actualizar el contacto con el nuevo ThreadID
+            setContacts(prev => prev.map(c => 
+                c.id === contact.id ? { ...c, threadId: threadId } : c
+            ));
+        }
+
+        if (threadClient) {
+            setChatThreadClient(threadClient);
+            setActiveThreadId(threadId);
+            
+            // Cargar historial
+            const messagesIterator = threadClient.listMessages();
+            const history = [];
+            for await (const message of messagesIterator) {
+                if (message.type === "text" || message.type === "html") {
+                    const senderId = message.sender.communicationUserId;
+                    const resolvedName = getSenderName(senderId, message.senderDisplayName);
+
+                    history.push({
+                        id: message.id,
+                        content: message.content?.message,
+                        senderDisplayName: resolvedName,
+                        createdOn: message.createdOn,
+                        type: message.type
+                    });
+                }
+            }
+            setMessages(history.reverse());
+        }
+
+    } catch (e) {
+        console.error("Error al abrir chat:", e);
+        setError("No se pudo abrir el chat: " + e.message);
+    } finally {
+        setIsLoading(false);
+    }
+  };
+
+  const handleAddContact = () => {
+      if(!newContactId || !newContactName) return;
+      
+      const newContact = {
+          id: newContactId,
+          name: newContactName,
+          threadId: null
+      };
+      
+      setContacts(prev => [...prev, newContact]);
+      setNewContactId("");
+      setNewContactName("");
+  };
+
+  const handleSendMessage = async () => {
+    if (!chatThreadClient || !newMessage.trim()) return;
+    try {
+      await chatThreadClient.sendMessage({ content: newMessage });
       setNewMessage("");
     } catch (err) {
       console.error("Error enviando mensaje:", err);
-      setError("Error enviando mensaje");
     }
   };
 
-  const handleAddParticipant = async () => {
-    if (!chatThreadClient || !newParticipantId) return;
-    setAddParticipantStatus("Agregando...");
-    try {
-      const participant = {
-        id: { communicationUserId: newParticipantId.trim() },
-        displayName: "Nuevo Usuario",
-      };
-      await chatThreadClient.addParticipants({ participants: [participant] });
-      setAddParticipantStatus("Usuario agregado con éxito!");
-      setNewParticipantId("");
-      setTimeout(() => setAddParticipantStatus(""), 3000);
-    } catch (err) {
-      console.error("Error agregando participante:", err);
-      setAddParticipantStatus("Error al agregar: " + err.message);
-    }
+  const handleQuickLogin = (user) => {
+      setToken(user.token);
+      setDisplayName(user.name);
+      initChat(user.token, user.name);
   };
 
-  return (
-    <Container className="py-5">
-      <Row className="justify-content-center">
-        <Card className="shadow">
-          <CardBody>
-            <CardTitle tag="h3" className="text-center mb-4">
-              Azure Communication Services Chat
-            </CardTitle>
+  // --- Render ---
+  if (!isConnected) {
+    return (
+      <Container className="py-5">
+        <Row className="justify-content-center">
+          <Col md={6}>
+            <Card className="shadow">
+              <CardBody>
+                <CardTitle tag="h3" className="text-center mb-4">
+                  Login Chat Azure
+                </CardTitle>
 
-            {!isConnected ? (
-              <div className="configuration-form">
+                <div className="mb-4">
+                    <h6 className="text-muted mb-2">Inicio Rápido:</h6>
+                    <div className="d-flex flex-wrap">
+                        {PREDEFINED_USERS.filter(u => u.token && !u.token.includes("reemplazar")).map((user, idx) => (
+                            <Button 
+                                key={idx} 
+                                color="outline-primary" 
+                                size="sm" 
+                                className="mr-2 mb-2"
+                                onClick={() => handleQuickLogin(user)}
+                            >
+                                {user.name}
+                            </Button>
+                        ))}
+                    </div>
+                    <hr />
+                </div>
+
                 <Alert color="info">
-                  <small>
-                    Ingresa tus credenciales de Azure Communication Services.
-                  </small>
+                  Ingresa tu token para conectar.
                 </Alert>
                 <Input
                   type="text"
@@ -290,197 +446,161 @@ const Chat = () => {
                   onChange={(e) => setToken(e.target.value)}
                   className="mb-2"
                 />
-                {myUserId && (
-                  <div className="mb-2 p-2 bg-light border rounded d-flex justify-content-between align-items-center">
-                    <small
-                      className="text-muted text-truncate"
-                      style={{ maxWidth: "80%" }}
-                    >
-                      Mi ID: {myUserId}
-                    </small>
-                    <Button
-                      size="sm"
-                      color="link"
-                      className="p-0"
-                      onClick={() => navigator.clipboard.writeText(myUserId)}
-                    >
-                      Copiar
-                    </Button>
-                  </div>
-                )}
                 <Input
                   type="text"
                   placeholder="Tu Nombre"
                   value={displayName}
                   onChange={(e) => setDisplayName(e.target.value)}
-                  className="mb-2"
-                />
-                <Input
-                  type="text"
-                  placeholder="Thread ID (Opcional - Vacío para crear nuevo)"
-                  value={threadId}
-                  onChange={(e) => setThreadId(e.target.value)}
-                  className="mb-2"
-                />
-                <Input
-                  type="text"
-                  placeholder="ID del Usuario a contactar (Opcional)"
-                  value={partnerId}
-                  onChange={(e) => setPartnerId(e.target.value)}
                   className="mb-3"
                 />
-
                 {error && <Alert color="danger">{error}</Alert>}
-
-                <Button
-                  color="primary"
-                  block
-                  onClick={initChat}
-                  disabled={isLoading}
-                >
+                <Button color="primary" block onClick={initChat} disabled={isLoading}>
                   {isLoading ? <Spinner size="sm" /> : "Conectar"}
                 </Button>
+              </CardBody>
+            </Card>
+          </Col>
+        </Row>
+      </Container>
+    );
+  }
+
+  console.log('mensajes render:', messages);
+
+  return (
+    <Container fluid className="p-4 d-flex flex-column" style={{ position: "fixed", top: 0, left: 0, width: "100%", height: "100%", backgroundColor: "#f0f2f5", overflow: "hidden" }}>
+      <Row className="flex-grow-1" style={{ minHeight: 0 }}>
+        {/* Sidebar de Contactos */}
+        <Col md={4} className="d-flex flex-column h-100 pr-0">
+          <Card className="h-100 shadow-sm border-0" style={{ overflow: "hidden" }}>
+            <CardBody className="d-flex flex-column p-0" style={{ minHeight: 0 }}>
+              <div className="p-3 border-bottom bg-light">
+                <h5 className="mb-0">Mis Contactos</h5>
+                <small className="text-muted">Conectado como: {displayName}</small>
+                <div className="mt-1 text-truncate small text-muted">ID: {myUserId}</div>
               </div>
-            ) : (
-              <div className="chat-interface">
-                <Alert color="success" className="mb-3">
-                  <div className="d-flex justify-content-between align-items-center mb-2">
-                    <span>
-                      Conectado como <strong>{displayName}</strong>
-                    </span>
-                    <Button
-                      size="sm"
-                      color="outline-secondary"
-                      onClick={() => {
-                        navigator.clipboard.writeText(threadId);
-                        alert("Thread ID copiado");
-                      }}
+              
+              <div className="flex-grow-1 overflow-auto">
+                <ListGroup flush>
+                  {contacts.map((contact, index) => (
+                    <ListGroupItem
+                      key={index}
+                      action
+                      active={activeThreadId === contact.threadId}
+                      onClick={() => handleContactSelect(contact)}
+                      className="border-0 border-bottom py-3"
+                      style={{ cursor: "pointer" }}
                     >
-                      Copiar Thread ID
-                    </Button>
-                  </div>
-                  {myUserId && (
-                    <div className="d-flex justify-content-between align-items-center bg-white p-2 rounded border">
-                      <span
-                        className="text-truncate small"
-                        style={{ maxWidth: "70%" }}
-                      >
-                        <strong>Mi ID:</strong> {myUserId}
-                      </span>
-                      <Button
-                        size="sm"
-                        color="link"
-                        className="p-0 text-decoration-none"
-                        onClick={() => {
-                          navigator.clipboard.writeText(myUserId);
-                          alert("User ID copiado");
-                        }}
-                      >
-                        Copiar Mi ID
-                      </Button>
-                    </div>
+                      <div className="d-flex justify-content-between align-items-center">
+                        <h6 className="mb-0">{contact.name}</h6>
+                        {contact.isThread && <Badge color="info" pill>Historial</Badge>}
+                      </div>
+                      <small className="text-muted text-truncate d-block">
+                        {contact.threadId ? "Chat activo" : "Nuevo contacto"}
+                      </small>
+                    </ListGroupItem>
+                  ))}
+                  {contacts.length === 0 && (
+                      <div className="p-3 text-center text-muted">No hay contactos</div>
                   )}
-                </Alert>
+                </ListGroup>
+              </div>
 
-                <div className="mb-3 p-3 border rounded bg-light">
-                  <small className="d-block mb-2 fw-bold text-secondary">
-                    Invitar a otro usuario al chat:
-                  </small>
-                  <InputGroup size="sm">
-                    <Input
-                      placeholder="Pega aquí el ID del otro usuario (8:acs:...)"
-                      value={newParticipantId}
-                      onChange={(e) => setNewParticipantId(e.target.value)}
+              <div className="p-3 border-top bg-light">
+                <small className="fw-bold">Agregar Nuevo Contacto</small>
+                <Input 
+                    bsSize="sm" 
+                    placeholder="Nombre" 
+                    className="mb-1 mt-1"
+                    value={newContactName}
+                    onChange={e => setNewContactName(e.target.value)}
+                />
+                <InputGroup size="sm">
+                    <Input 
+                        placeholder="ID (8:acs:...)" 
+                        value={newContactId}
+                        onChange={e => setNewContactId(e.target.value)}
                     />
-                    <Button color="secondary" onClick={handleAddParticipant}>
-                      Añadir
-                    </Button>
-                  </InputGroup>
-                  {addParticipantStatus && (
-                    <small
-                      className={`d-block mt-1 ${
-                        addParticipantStatus.includes("Error")
-                          ? "text-danger"
-                          : "text-success"
-                      }`}
-                    >
-                      {addParticipantStatus}
-                    </small>
-                  )}
-                </div>
+                    <Button color="primary" onClick={handleAddContact}>+</Button>
+                </InputGroup>
+              </div>
+            </CardBody>
+          </Card>
+        </Col>
 
-                <div
-                  className="messages-list border rounded p-3 mb-3"
-                  style={{
-                    height: "350px",
-                    overflowY: "auto",
-                    background: "#f8f9fa",
-                  }}
-                >
-                  {messages.length === 0 && (
-                    <p className="text-muted text-center mt-5">
-                      No hay mensajes aún.
-                    </p>
-                  )}
-                  <ListGroup flush>
+        {/* Área de Chat */}
+        <Col md={8} className="h-100 pl-0">
+          <Card className="h-100 shadow-sm border-0" style={{ overflow: "hidden" }}>
+            <CardBody className="p-0" style={{ height: "100%", overflow: "hidden" }}>
+              {activeThreadId ? (
+                <div className="d-flex flex-column h-100">
+                  <div className="p-3 border-bottom bg-white d-flex justify-content-between align-items-center" style={{ flexShrink: 0 }}>
+                    <h5 className="mb-0">Chat</h5>
+                    <Badge color="light" className="text-dark border">
+                        Thread: {activeThreadId.substring(0, 8)}...
+                    </Badge>
+                  </div>
+
+                  <div 
+                    className="flex-grow-1 p-4 overflow-auto" 
+                    style={{ backgroundColor: "#e5ddd5", minHeight: 0 }}
+                  >
                     {messages.map((msg) => (
-                      <ListGroupItem
+                      <div
                         key={msg.id}
-                        className="bg-transparent border-0 px-0 py-1"
+                        className={`d-flex mb-3 ${
+                          msg.senderDisplayName === displayName
+                            ? "justify-content-end"
+                            : "justify-content-start"
+                        }`}
                       >
                         <div
-                          className={`d-flex flex-column ${
+                          className={`p-3 rounded shadow-sm ${
                             msg.senderDisplayName === displayName
-                              ? "align-items-end"
-                              : "align-items-start"
+                              ? "bg-success text-white"
+                              : "bg-white text-dark"
                           }`}
+                          style={{ maxWidth: "70%", minWidth: "120px" }}
                         >
-                          <small
-                            className="text-muted mb-1"
-                            style={{ fontSize: "0.75rem" }}
-                          >
+                          <div className="fw-bold small mb-1">
                             {msg.senderDisplayName || "Desconocido"}
-                          </small>
-                          <div
-                            className={`p-2 rounded ${
-                              msg.senderDisplayName === displayName
-                                ? "bg-primary text-white"
-                                : "bg-white border"
-                            }`}
-                            style={{ maxWidth: "85%", wordBreak: "break-word" }}
-                          >
-                            {msg.content}
                           </div>
-                          <small
-                            className="text-muted mt-1"
-                            style={{ fontSize: "0.65rem" }}
-                          >
-                            {msg.createdOn
-                              ? new Date(msg.createdOn).toLocaleTimeString()
-                              : ""}
-                          </small>
+                          <div>{msg.content}</div>
+                          <div className={`text-end small mt-1 ${
+                              msg.senderDisplayName === displayName ? "text-white-50" : "text-muted"
+                          }`} style={{fontSize: '0.7rem'}}>
+                            {msg.createdOn ? new Date(msg.createdOn).toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'}) : ""}
+                          </div>
                         </div>
-                      </ListGroupItem>
+                      </div>
                     ))}
-                  </ListGroup>
-                </div>
+                    <div ref={(el) => el && el.scrollIntoView({ behavior: "smooth" })} />
+                  </div>
 
-                <div className="d-flex gap-2">
-                  <Input
-                    type="text"
-                    value={newMessage}
-                    onChange={(e) => setNewMessage(e.target.value)}
-                    onKeyPress={(e) => e.key === "Enter" && handleSendMessage()}
-                    placeholder="Escribe un mensaje..."
-                  />
-                  <Button color="primary" onClick={handleSendMessage}>
-                    Enviar
-                  </Button>
+                  <div className="p-3 border-top bg-light">
+                    <InputGroup>
+                      <Input
+                        type="text"
+                        placeholder="Escribe un mensaje..."
+                        value={newMessage}
+                        onChange={(e) => setNewMessage(e.target.value)}
+                        onKeyPress={(e) => e.key === "Enter" && handleSendMessage()}
+                      />
+                      <Button color="primary" onClick={handleSendMessage}>
+                        Enviar
+                      </Button>
+                    </InputGroup>
+                  </div>
                 </div>
-              </div>
-            )}
-          </CardBody>
-        </Card>
+              ) : (
+                <div className="d-flex flex-column align-items-center justify-content-center h-100 text-muted">
+                  <h4>Bienvenido al Chat</h4>
+                  <p>Selecciona un contacto a la izquierda para comenzar.</p>
+                </div>
+              )}
+            </CardBody>
+          </Card>
+        </Col>
       </Row>
     </Container>
   );
