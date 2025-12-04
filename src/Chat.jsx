@@ -457,8 +457,44 @@ const Chat = () => {
     try {
       let contentToSend = newMessage;
       if (selectedFiles.length > 0) {
-          const attachmentTags = selectedFiles.map(f => `[Archivo adjunto: ${f.file.name}]`).join(' ');
+          // Procesar adjuntos: Todo a Base64 para permitir descarga (simulada)
+          const attachmentPromises = selectedFiles.map(async (f) => {
+              try {
+                  // Límite de seguridad: 15KB. 
+                  // Azure limita los mensajes a ~28KB. Base64 aumenta el tamaño un 33%.
+                  // Si el archivo es mayor a 15KB, enviamos solo el nombre (como antes) para evitar errores.
+                  if (f.file.size > 15000) {
+                      return `[Archivo adjunto: ${f.file.name}]`;
+                  }
+
+                  const base64 = await new Promise((resolve) => {
+                      const reader = new FileReader();
+                      reader.onloadend = () => resolve(reader.result);
+                      reader.readAsDataURL(f.file);
+                  });
+                  
+                  if (f.file.type.startsWith('image/')) {
+                      // Formato: [Imagen adjunta: nombre|base64]
+                      return `[Imagen adjunta: ${f.file.name}|${base64}]`;
+                  } else {
+                      // Formato: [Archivo adjunto: nombre|base64]
+                      return `[Archivo adjunto: ${f.file.name}|${base64}]`;
+                  }
+              } catch (e) {
+                  console.error("Error leyendo archivo", e);
+                  return `[Archivo adjunto: ${f.file.name}]`;
+              }
+          });
+          
+          const attachmentTags = (await Promise.all(attachmentPromises)).join(' ');
           contentToSend = `${attachmentTags} ${newMessage}`;
+
+          // Validación final de seguridad
+          if (contentToSend.length > 28000) {
+             // Si aún así nos pasamos (ej: muchos archivos pequeños), cortamos por lo sano
+             alert("El mensaje total es demasiado grande. Intenta enviar menos archivos a la vez.");
+             return;
+          }
       }
 
       await chatThreadClient.sendMessage({ content: contentToSend });
@@ -470,6 +506,7 @@ const Chat = () => {
       setSelectedFiles([]);
     } catch (err) {
       console.error("Error enviando mensaje:", err);
+      alert("Error al enviar mensaje.");
     }
   };
 
@@ -638,26 +675,75 @@ const Chat = () => {
                             {msg.senderDisplayName || "Desconocido"}
                           </div>
                           {(() => {
-                              const attachmentRegex = /\[Archivo adjunto: (.*?)\]/g;
-                              const matches = [...(msg.content || "").matchAll(attachmentRegex)];
+                              // 1. Procesar Imágenes: [Imagen adjunta: nombre|base64]
+                              const imgRegex = /\[Imagen adjunta: (.*?)\|(.*?)\]/g;
+                              const imgMatches = [...(msg.content || "").matchAll(imgRegex)];
                               
-                              if (matches.length > 0) {
-                                  const textContent = msg.content.replace(attachmentRegex, '').trim();
-                                  return (
-                                      <div>
-                                          {matches.map((m, idx) => (
-                                              <div key={idx} className="p-2 mb-2 bg-light rounded border d-flex align-items-center text-dark">
+                              // 2. Procesar Archivos: [Archivo adjunto: nombre|base64]
+                              // Regex actualizado para capturar opcionalmente el base64: |data...
+                              const fileRegex = /\[Archivo adjunto: (.*?)(?:\|(data:.*?))?\]/g;
+                              const fileMatches = [...(msg.content || "").matchAll(fileRegex)];
+
+                              // Si no hay adjuntos, mostrar texto normal
+                              if (imgMatches.length === 0 && fileMatches.length === 0) {
+                                  return <div>{msg.content}</div>;
+                              }
+
+                              // Limpiar el contenido de los tags para mostrar el mensaje de texto restante
+                              let textContent = msg.content
+                                  .replace(imgRegex, '')
+                                  .replace(fileRegex, '')
+                                  .trim();
+
+                              return (
+                                  <div>
+                                      {/* Renderizar Imágenes */}
+                                      {imgMatches.map((m, idx) => (
+                                          <div key={`img-${idx}`} className="mb-2 position-relative d-inline-block">
+                                              <img 
+                                                  src={m[2]} 
+                                                  alt={m[1]} 
+                                                  className="img-fluid rounded border" 
+                                                  style={{ maxHeight: '250px', maxWidth: '100%', objectFit: 'contain' }} 
+                                              />
+                                              <a 
+                                                  href={m[2]} 
+                                                  download={m[1]}
+                                                  className="btn btn-sm btn-light position-absolute shadow-sm"
+                                                  style={{ bottom: '5px', right: '5px', opacity: 0.9 }}
+                                                  title="Descargar"
+                                              >
+                                                  ⬇️
+                                              </a>
+                                          </div>
+                                      ))}
+
+                                      {/* Renderizar Archivos */}
+                                      {fileMatches.map((m, idx) => (
+                                          <div key={`file-${idx}`} className="p-2 mb-2 bg-light rounded border d-flex align-items-center justify-content-between text-dark" style={{minWidth: '200px'}}>
+                                              <div className="d-flex align-items-center overflow-hidden me-2">
                                                   <span style={{ fontSize: '1.5rem', marginRight: '10px' }}>📄</span>
-                                                  <span className="fw-bold text-truncate" style={{ maxWidth: '200px' }}>
+                                                  <span className="fw-bold text-truncate" style={{ maxWidth: '180px' }} title={m[1]}>
                                                       {m[1]}
                                                   </span>
                                               </div>
-                                          ))}
-                                          {textContent && <div>{textContent}</div>}
-                                      </div>
-                                  );
-                              }
-                              return <div>{msg.content}</div>;
+                                              {m[2] && (
+                                                  <a 
+                                                      href={m[2]} 
+                                                      download={m[1]}
+                                                      className="btn btn-sm btn-outline-secondary border-0"
+                                                      title="Descargar"
+                                                  >
+                                                      ⬇️
+                                                  </a>
+                                              )}
+                                          </div>
+                                      ))}
+
+                                      {/* Texto del mensaje */}
+                                      {textContent && <div className="mt-1">{textContent}</div>}
+                                  </div>
+                              );
                           })()}
                           <div className={`text-end small mt-1 ${
                               msg.senderDisplayName === displayName ? "text-white-50" : "text-muted"
