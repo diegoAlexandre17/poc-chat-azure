@@ -88,6 +88,10 @@ const Chat = () => {
   const [newMessage, setNewMessage] = useState("");
   const [newContactId, setNewContactId] = useState("");
   const [newContactName, setNewContactName] = useState("");
+  
+  // Archivos adjuntos
+  const [selectedFiles, setSelectedFiles] = useState([]);
+  const fileInputRef = useRef(null);
 
   // Refs para closures en event listeners
   const activeThreadIdRef = useRef(null);
@@ -426,11 +430,44 @@ const Chat = () => {
       setNewContactName("");
   };
 
+  const handleFileSelect = (e) => {
+    if (e.target.files) {
+        const files = Array.from(e.target.files);
+        const newAttachments = files.map(file => ({
+            file,
+            url: URL.createObjectURL(file),
+            id: Date.now() + Math.random()
+        }));
+        setSelectedFiles(prev => [...prev, ...newAttachments]);
+    }
+    // Reset para permitir seleccionar el mismo archivo si es necesario
+    if (fileInputRef.current) fileInputRef.current.value = "";
+  };
+
+  const handleRemoveFile = (idToRemove) => {
+      setSelectedFiles(prev => {
+          const target = prev.find(f => f.id === idToRemove);
+          if (target && target.url) URL.revokeObjectURL(target.url);
+          return prev.filter(f => f.id !== idToRemove);
+      });
+  };
+
   const handleSendMessage = async () => {
-    if (!chatThreadClient || !newMessage.trim()) return;
+    if (!chatThreadClient || (!newMessage.trim() && selectedFiles.length === 0)) return;
     try {
-      await chatThreadClient.sendMessage({ content: newMessage });
+      let contentToSend = newMessage;
+      if (selectedFiles.length > 0) {
+          const attachmentTags = selectedFiles.map(f => `[Archivo adjunto: ${f.file.name}]`).join(' ');
+          contentToSend = `${attachmentTags} ${newMessage}`;
+      }
+
+      await chatThreadClient.sendMessage({ content: contentToSend });
+      
       setNewMessage("");
+      
+      // Limpiar archivos
+      selectedFiles.forEach(f => URL.revokeObjectURL(f.url));
+      setSelectedFiles([]);
     } catch (err) {
       console.error("Error enviando mensaje:", err);
     }
@@ -600,7 +637,28 @@ const Chat = () => {
                           <div className="fw-bold small mb-1">
                             {msg.senderDisplayName || "Desconocido"}
                           </div>
-                          <div>{msg.content}</div>
+                          {(() => {
+                              const attachmentRegex = /\[Archivo adjunto: (.*?)\]/g;
+                              const matches = [...(msg.content || "").matchAll(attachmentRegex)];
+                              
+                              if (matches.length > 0) {
+                                  const textContent = msg.content.replace(attachmentRegex, '').trim();
+                                  return (
+                                      <div>
+                                          {matches.map((m, idx) => (
+                                              <div key={idx} className="p-2 mb-2 bg-light rounded border d-flex align-items-center text-dark">
+                                                  <span style={{ fontSize: '1.5rem', marginRight: '10px' }}>📄</span>
+                                                  <span className="fw-bold text-truncate" style={{ maxWidth: '200px' }}>
+                                                      {m[1]}
+                                                  </span>
+                                              </div>
+                                          ))}
+                                          {textContent && <div>{textContent}</div>}
+                                      </div>
+                                  );
+                              }
+                              return <div>{msg.content}</div>;
+                          })()}
                           <div className={`text-end small mt-1 ${
                               msg.senderDisplayName === displayName ? "text-white-50" : "text-muted"
                           }`} style={{fontSize: '0.7rem'}}>
@@ -613,7 +671,42 @@ const Chat = () => {
                   </div>
 
                   <div className="p-3 border-top bg-light">
+                    {/* Preview de Archivos */}
+                    {selectedFiles.length > 0 && (
+                        <div className="mb-2 d-flex flex-wrap gap-2">
+                            {selectedFiles.map((fileObj) => (
+                                <div key={fileObj.id} className="position-relative d-inline-block p-1 bg-white border rounded me-2 mb-2">
+                                    {fileObj.file.type.startsWith('image/') ? (
+                                        <img src={fileObj.url} alt="Preview" style={{ height: '60px', borderRadius: '4px' }} />
+                                    ) : (
+                                        <div className="d-flex align-items-center p-2" style={{ height: '60px', minWidth: '100px' }}>
+                                            <span style={{ fontSize: '24px', marginRight: '8px' }}>📄</span>
+                                            <span className="small fw-bold text-truncate" style={{ maxWidth: '100px' }}>{fileObj.file.name}</span>
+                                        </div>
+                                    )}
+                                    <Button 
+                                        close 
+                                        size="sm" 
+                                        className="position-absolute bg-danger text-white border-0" 
+                                        style={{ top: '-8px', right: '-8px', borderRadius: '50%', width: '20px', height: '20px', padding: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '12px' }}
+                                        onClick={() => handleRemoveFile(fileObj.id)}
+                                    />
+                                </div>
+                            ))}
+                        </div>
+                    )}
+
                     <InputGroup>
+                      <Button color="light" className="border" onClick={() => fileInputRef.current.click()}>
+                        📎
+                      </Button>
+                      <input 
+                        type="file" 
+                        multiple
+                        ref={fileInputRef} 
+                        style={{ display: 'none' }} 
+                        onChange={handleFileSelect} 
+                      />
                       <Input
                         type="text"
                         placeholder="Escribe un mensaje..."
