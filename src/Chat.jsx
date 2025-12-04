@@ -77,6 +77,7 @@ const Chat = () => {
   const [chatClient, setChatClient] = useState(null);
   const [chatThreadClient, setChatThreadClient] = useState(null);
   const [activeThreadId, setActiveThreadId] = useState(null);
+  const [activeChatTitle, setActiveChatTitle] = useState("");
   const [messages, setMessages] = useState([]);
   
   // "Contactos" (Simulados como Threads existentes o nuevos usuarios)
@@ -348,6 +349,41 @@ const Chat = () => {
             setChatThreadClient(threadClient);
             setActiveThreadId(threadId);
             
+            // Obtener información real de los participantes desde Azure para el título
+            try {
+                const participantsIterator = threadClient.listParticipants();
+                let otherParticipantName = null;
+                
+                for await (const p of participantsIterator) {
+                    const pId = p.id.communicationUserId;
+                    // Normalizar para comparar con mi ID
+                    const normPId = pId.replace(/^8:/, '').trim().toLowerCase();
+                    const normMyId = myUserId.replace(/^8:/, '').trim().toLowerCase();
+
+                    if (normPId !== normMyId) {
+                        // Intentar usar el DisplayName del participante en el thread
+                        otherParticipantName = p.displayName;
+                        
+                        // Si no tiene, buscamos en nuestros predefinidos
+                        if (!otherParticipantName || otherParticipantName === "Desconocido") {
+                             otherParticipantName = getSenderName(pId);
+                        }
+                        break; // Tomamos el primero que no sea yo (asumiendo 1-on-1)
+                    }
+                }
+
+                if (otherParticipantName && otherParticipantName !== "Desconocido") {
+                    setActiveChatTitle(otherParticipantName);
+                } else {
+                    // Fallback al Topic o nombre del contacto si no encontramos otro participante claro
+                    const props = await threadClient.getProperties();
+                    setActiveChatTitle(props.topic || contact.name);
+                }
+            } catch (e) {
+                console.warn("Error obteniendo info del thread:", e);
+                setActiveChatTitle(contact.name);
+            }
+
             // Cargar historial
             const messagesIterator = threadClient.listMessages();
             const history = [];
@@ -534,11 +570,10 @@ const Chat = () => {
             <CardBody className="p-0" style={{ height: "100%", overflow: "hidden" }}>
               {activeThreadId ? (
                 <div className="d-flex flex-column h-100">
-                  <div className="p-3 border-bottom bg-white d-flex justify-content-between align-items-center" style={{ flexShrink: 0 }}>
-                    <h5 className="mb-0">Chat</h5>
-                    <Badge color="light" className="text-dark border">
-                        Thread: {activeThreadId.substring(0, 8)}...
-                    </Badge>
+                  <div className="p-3 border-bottom bg-white d-flex align-items-center" style={{ flexShrink: 0 }}>
+                    <h5 className="mb-0">
+                        {activeChatTitle || "Chat"}
+                    </h5>
                   </div>
 
                   <div 
